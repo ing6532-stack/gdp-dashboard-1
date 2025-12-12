@@ -1,56 +1,103 @@
 import streamlit as st
 from openai import OpenAI
 
-# Show title and description.
-st.title("💬 Chatbot")
-st.write(
-    "This is a simple chatbot that uses OpenAI's GPT-3.5 model to generate responses. "
-    "To use this app, you need to provide an OpenAI API key, which you can get [here](https://platform.openai.com/account/api-keys). "
-    "You can also learn how to build this app step by step by [following our tutorial](https://docs.streamlit.io/develop/tutorials/llms/build-conversational-apps)."
-)
+st.set_page_config(page_title="Chatbot Tester", layout="wide")
 
-# Ask user for their OpenAI API key via `st.text_input`.
-# Alternatively, you can store the API key in `./.streamlit/secrets.toml` and access it
-# via `st.secrets`, see https://docs.streamlit.io/develop/concepts/connections/secrets-management
-openai_api_key = st.text_input("OpenAI API Key", type="password")
-if not openai_api_key:
-    st.info("Please add your OpenAI API key to continue.", icon="🗝️")
-else:
+# Header
+st.title("💬 Chatbot Tester")
+st.write("간단한 인터페이스로 모델, 시스템 프롬프트, Temperature, Max Tokens를 테스트해보세요.")
 
-    # Create an OpenAI client.
-    client = OpenAI(api_key=openai_api_key)
+# Sidebar: API key and model settings in an expander
+with st.sidebar:
+    st.header("Settings")
+    api_key = st.text_input("OpenAI API Key", type="password", key="api_key")
 
-    # Create a session state variable to store the chat messages. This ensures that the
-    # messages persist across reruns.
-    if "messages" not in st.session_state:
+    with st.expander("Model Settings", expanded=False):
+        model = st.selectbox(
+            "Model",
+            options=["gpt-4o-mini", "gpt-4o", "gpt-4", "gpt-3.5-turbo"],
+            index=3,
+            help="테스트할 모델을 선택하세요.",
+        )
+        system_prompt = st.text_area(
+            "System Prompt",
+            value="You are a helpful assistant.",
+            height=120,
+            help="시스템(assistant) 동작을 정의하는 프롬프트입니다.",
+        )
+        temperature = st.slider("Temperature", min_value=0.0, max_value=1.0, value=0.7, step=0.01)
+        max_tokens = st.slider("Max Tokens", min_value=16, max_value=2048, value=512, step=1)
+        show_raw = st.checkbox("Show raw responses", value=False)
+
+    if st.button("Clear chat"):
         st.session_state.messages = []
+        st.experimental_rerun()
 
-    # Display the existing chat messages via `st.chat_message`.
+# Validate API key
+if not api_key:
+    st.info("사이드바에 OpenAI API 키를 입력하세요.")
+    st.stop()
+
+client = OpenAI(api_key=api_key)
+
+# Initialize session state for messages
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+
+# Layout: left chat column, right settings / history
+col1, col2 = st.columns([3, 1])
+
+with col1:
+    # Display chat messages
     for message in st.session_state.messages:
-        with st.chat_message(message["role"]):
-            st.markdown(message["content"])
+        role = message.get("role", "user")
+        content = message.get("content", "")
+        with st.chat_message(role):
+            st.markdown(content)
 
-    # Create a chat input field to allow the user to enter a message. This will display
-    # automatically at the bottom of the page.
-    if prompt := st.chat_input("What is up?"):
-
-        # Store and display the current prompt.
+    # Chat input
+    if prompt := st.chat_input("메시지를 입력하세요..."):
+        # Append user message
         st.session_state.messages.append({"role": "user", "content": prompt})
         with st.chat_message("user"):
             st.markdown(prompt)
 
-        # Generate a response using the OpenAI API.
-        stream = client.chat.completions.create(
-            model="gpt-3.5-turbo",
-            messages=[
-                {"role": m["role"], "content": m["content"]}
-                for m in st.session_state.messages
-            ],
-            stream=True,
-        )
+        # Build messages including system prompt as the first system message
+        messages = []
+        if system_prompt:
+            messages.append({"role": "system", "content": system_prompt})
+        messages.extend([
+            {"role": m["role"], "content": m["content"]}
+            for m in st.session_state.messages
+        ])
 
-        # Stream the response to the chat using `st.write_stream`, then store it in 
-        # session state.
-        with st.chat_message("assistant"):
-            response = st.write_stream(stream)
-        st.session_state.messages.append({"role": "assistant", "content": response})
+        # Call the OpenAI client and stream the response
+        try:
+            stream = client.chat.completions.create(
+                model=model,
+                messages=messages,
+                temperature=float(temperature),
+                max_tokens=int(max_tokens),
+                stream=True,
+            )
+        except Exception as e:
+            st.error(f"API 요청 중 오류가 발생했습니다: {e}")
+        else:
+            with st.chat_message("assistant"):
+                response = st.write_stream(stream)
+                if show_raw:
+                    st.write(response)
+            st.session_state.messages.append({"role": "assistant", "content": response})
+
+with col2:
+    st.subheader("Session Info")
+    st.write(f"**Model:** {model}")
+    st.write(f"**Temperature:** {temperature}")
+    st.write(f"**Max tokens:** {max_tokens}")
+    st.markdown("---")
+    st.subheader("Instructions")
+    st.write("- 사이드바에서 모델과 설정을 변경하고, 하단 입력창에 질문을 입력하세요.")
+    st.write("- `System Prompt`는 모델의 역할을 정의합니다.")
+    st.write("- `Clear chat`로 대화를 초기화할 수 있습니다.")
+
+
